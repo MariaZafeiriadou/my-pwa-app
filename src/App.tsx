@@ -1,467 +1,335 @@
-import { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db';
 import './App.css';
 
+// TYPES & CONSTANTS
+import type { Track, Playlist, MockUser, BroadcastAnnouncement, LoginAttempt, ActiveTab, LibrarySubTab, AppTheme } from './types';
+import { translations, type Language } from './constants/translations';
+
+// COMPONENTS
+import { Sidebar } from './components/layout/Sidebar';
+import { Header } from './components/layout/Header';
+import { PlayerBar } from './components/player/PlayerBar';
+import { PlaylistModal } from './components/modals/PlaylistModal';
+
+// VIEWS
+import { AuthView } from './views/AuthView';
+import { HomeView } from './views/HomeView';
+import { LibraryView } from './views/LibraryView';
+import { FavoritesView } from './views/FavoritesView';
+import { SettingsView } from './views/SettingsView';
+import { AdminView } from './views/AdminView';
+
 function App() {
-  // --- 1. STATES ---
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [currentTrack, setCurrentTrack] = useState<any>(null);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const [isShuffle, setIsShuffle] = useState(false);
-  const [isRepeat, setIsRepeat] = useState(false);
-  const [volume, setVolume] = useState(1);
-  const [isMuted, setIsMuted] = useState(false);
-  
-  const [activeTab, setActiveTab] = useState<'home' | 'library' | 'favorites' | 'settings'>(() => {
-    return (localStorage.getItem('active_tab') as any) || 'home';
-  });
+  const [lang, setLang] = useState<Language>(() => (localStorage.getItem('app_lang') as Language) || 'el');
+  const [theme, setTheme] = useState<AppTheme>(() => (localStorage.getItem('app_theme') as AppTheme) || 'dark');
+  const t = translations[lang];
 
-  // STATES ΓΙΑ PLAYLISTS
-  const [librarySubTab, setLibrarySubTab] = useState<'all' | 'playlists'>('all');
-  const [playlists, setPlaylists] = useState<any[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('user_playlists') || '[]');
-    } catch {
-      return [];
-    }
-  });
-  const [newPlaylistName, setNewPlaylistName] = useState('');
-  const [selectedPlaylist, setSelectedPlaylist] = useState<any | null>(null);
+  // NETWORK & SESSIONS
+  const [isOnlineState, setIsOnlineState] = useState(navigator.onLine);
+  const [manualOffline, setManualOffline] = useState(false);
+  const isOnline = isOnlineState && !manualOffline;
+  const [isPrivateSession, setIsPrivateSession] = useState(false);
 
-  // STATES ΓΙΑ ΤΟ POPUP MODAL
-  const [showPlaylistModal, setShowPlaylistModal] = useState(false);
-  const [trackToAddToPlaylist, setTrackToAddToPlaylist] = useState<any | null>(null);
-  const [modalSearchTerm, setModalSearchTerm] = useState('');
-  const [modalNewPlaylistName, setModalNewPlaylistName] = useState('');
-
-  // STATES ΓΙΑ DASHBOARD
-  const [popularTracks, setPopularTracks] = useState<any[]>([]);
-  const [newReleases, setNewReleases] = useState<any[]>([]);
-  const [recentlyPlayed, setRecentlyPlayed] = useState<any[]>([]);
-  const [librarySearchTerm, setLibrarySearchTerm] = useState('');
-
-  // AUTH STATES
+  // AUTH
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [username, setUsername] = useState('');
+  const [isAdmin, setIsAdmin] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [formUsername, setFormUsername] = useState('');
   const [formPassword, setFormPassword] = useState('');
   const [formFullName, setFormFullName] = useState('');
+  const [formEmail, setFormEmail] = useState('');
+  const [formConfirmPassword, setFormConfirmPassword] = useState('');
 
-  // SETTINGS STATES
+  // USER & ADMIN DATA
   const [userFullName, setUserFullName] = useState('User');
+  const [userEmail, setUserEmail] = useState('user@beatsync.com');
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [audioQuality, setAudioQuality] = useState<'low' | 'normal' | 'high'>('high');
-  const [downloadQuality, setDownloadQuality] = useState<'normal' | 'high'>('high');
-  const [equalizer, setEqualizer] = useState<'balanced' | 'bass' | 'vocal' | 'electronic' | 'acoustic'>('balanced');
-  const [volumeNormalization, setVolumeNormalization] = useState(true);
-  const [explicitFilter, setExplicitFilter] = useState(false);
-  const [autoplayEnabled, setAutoplayEnabled] = useState(true);
+  const [usersList, setUsersList] = useState<MockUser[]>(() => {
+    try { return JSON.parse(localStorage.getItem('mock_users') || '[]'); } catch { return []; }
+  });
+  const [loginAttempts, setLoginAttempts] = useState<LoginAttempt[]>(() => {
+    try { return JSON.parse(localStorage.getItem('login_attempts') || '[]'); } catch { return []; }
+  });
+  const [broadcastList, setBroadcastList] = useState<BroadcastAnnouncement[]>(() => {
+    try { return JSON.parse(localStorage.getItem('system_broadcast_list') || '[]'); } catch { return []; }
+  });
+  const [broadcastInput, setBroadcastInput] = useState('');
+  const [dismissedBroadcastIds, setDismissedBroadcastIds] = useState<number[]>(() => {
+    try { return JSON.parse(localStorage.getItem('dismissed_broadcasts') || '[]'); } catch { return []; }
+  });
 
-  // PWA & LYRICS
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
-  const [showInstallBtn, setShowInstallBtn] = useState(false);
+  // TABS & FILTERS
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => (localStorage.getItem('active_tab') as ActiveTab) || 'home');
+  const [librarySubTab, setLibrarySubTab] = useState<LibrarySubTab>('all');
+  const [homeFilter, setHomeFilter] = useState<'all' | 'music' | 'podcasts'>('all');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [searchResults, setSearchResults] = useState<Track[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  // PLAYLISTS & TRACKS
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
+  const [showPlaylistModal, setShowPlaylistModal] = useState(false);
+  const [trackToAddToPlaylist, setTrackToAddToPlaylist] = useState<Track | null>(null);
+  const [modalSearchTerm, setModalSearchTerm] = useState('');
+  const [popularTracks, setPopularTracks] = useState<Track[]>([]);
+  const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
+  const [downloadingTrackId, setDownloadingTrackId] = useState<any | null>(null);
+
+  // GENRES
+  const availableGenres = ['Lo-Fi', 'Chillout', 'Rock', 'Electronic', 'Jazz'];
+  const [disabledGenres, setDisabledGenres] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('disabled_genres') || '[]'); } catch { return []; }
+  });
+
+  const toggleGenreStatus = (genre: string) => {
+    const updated = disabledGenres.includes(genre)
+      ? disabledGenres.filter((g) => g !== genre)
+      : [...disabledGenres, genre];
+    setDisabledGenres(updated);
+    localStorage.setItem('disabled_genres', JSON.stringify(updated));
+  };
+
+  // AUDIO & PLAYER
+  const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isShuffle, setIsShuffle] = useState(false);
+  const [isRepeat, setIsRepeat] = useState(false);
+  const [queue, setQueue] = useState<Track[]>([]);
+  const [showQueue, setShowQueue] = useState(false);
+  const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null);
+  const [sleepTimerSecondsLeft, setSleepTimerSecondsLeft] = useState<number | null>(null);
   const [showLyrics, setShowLyrics] = useState(false);
   const [translateLyrics, setTranslateLyrics] = useState(false);
 
-  // --- 2. REFS & LIVE QUERIES ---
+  // PWA & REFS
+  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [showInstallBtn, setShowInstallBtn] = useState(false);
   const audioPlayerRef = useRef<HTMLAudioElement>(null);
   const offlineTracks = useLiveQuery(() => db.tracks.toArray());
+  const [storageSizeMB, setStorageSizeMB] = useState('0.00');
+
+  // EFFECTS
+  useEffect(() => {
+    localStorage.setItem('app_theme', theme);
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
   useEffect(() => {
     localStorage.setItem('active_tab', activeTab);
   }, [activeTab]);
 
-  const getProcessedTracks = () => {
-    let tracks = offlineTracks ? [...offlineTracks] : [];
-    if (librarySearchTerm.trim()) {
-      const query = librarySearchTerm.toLowerCase();
-      tracks = tracks.filter(t => 
-        (t.title || '').toLowerCase().includes(query) || 
-        (t.artist || '').toLowerCase().includes(query)
-      );
+  useEffect(() => {
+    if (offlineTracks) {
+      const totalBytes = offlineTracks.reduce((acc, t) => acc + (t.audioBlob ? t.audioBlob.size : 0), 0);
+      setStorageSizeMB((totalBytes / (1024 * 1024)).toFixed(2));
     }
-    return tracks;
-  };
-
-  const processedTracks = getProcessedTracks();
-  const favoriteTracks = offlineTracks ? offlineTracks.filter(t => t.isFavorite) : [];
-
-  const isTrackFavorite = (track: any) => {
-    if (!offlineTracks) return false;
-    const trackTitle = (track.name || track.title || '').toLowerCase();
-    const found = offlineTracks.find(t => (t.title || '').toLowerCase() === trackTitle);
-    return found ? !!found.isFavorite : false;
-  };
+  }, [offlineTracks]);
 
   useEffect(() => {
-    const handleStatus = () => setIsOnline(navigator.onLine);
-    window.addEventListener('online', handleStatus);
-    window.addEventListener('offline', handleStatus);
-    
-    const handleBeforeInstall = (e: Event) => {
+    const onOnline = () => setIsOnlineState(true);
+    const onOffline = () => setIsOnlineState(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e);
       setShowInstallBtn(true);
     };
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
 
-    const activeUser = localStorage.getItem('user_session');
-    if (activeUser) {
+    const session = localStorage.getItem('user_session');
+    if (session) {
       setIsLoggedIn(true);
-      setUsername(activeUser);
-      const users = JSON.parse(localStorage.getItem('mock_users') || '[]');
-      const currentData = users.find((u: any) => u.username.toLowerCase() === activeUser.toLowerCase());
-      if (currentData && currentData.fullName) {
-        setUserFullName(currentData.fullName);
+      setUsername(session);
+      if (session.toLowerCase() === 'admin') {
+        setIsAdmin(true);
+        setUserFullName('Administrator');
       } else {
-        setUserFullName(activeUser);
+        const u = usersList.find((x) => x.username.toLowerCase() === session.toLowerCase());
+        if (u) {
+          setUserFullName(u.fullName || session);
+          setUserEmail(u.email || `${session}@beatsync.com`);
+        } else if (session.toLowerCase() === 'demo') {
+          setUserFullName('Demo User');
+          setUserEmail('demo@beatsync.com');
+        } else if (session.toLowerCase() === 'maria') {
+          setUserFullName('Μαρία');
+          setUserEmail('maria@beatsync.com');
+        }
       }
     }
 
-    const savedQuality = localStorage.getItem('setting_quality') || 'high';
-    const savedEq = localStorage.getItem('setting_eq') || 'balanced';
-    setAudioQuality(savedQuality as any);
-    setEqualizer(savedEq as any);
-
-    const history = JSON.parse(localStorage.getItem('track_history') || '[]');
-    setRecentlyPlayed(history);
-
-    const client_id = 'b2e656fd';
-    
-    fetch(`https://api.jamendo.com/v3.0/tracks/?client_id=${client_id}&format=json&limit=6&order=popularity_total`)
-      .then(res => res.json())
-      .then(data => { if (data.results) setPopularTracks(data.results); })
-      .catch(err => console.error(err));
-
-    fetch(`https://api.jamendo.com/v3.0/tracks/?client_id=${client_id}&format=json&limit=6&order=releasedate_desc`)
-      .then(res => res.json())
-      .then(data => { if (data.results) setNewReleases(data.results); })
-      .catch(err => console.error(err));
+    fetch('https://api.jamendo.com/v3.0/tracks/?client_id=b2e656fd&format=json&limit=6&order=popularity_total')
+      .then((r) => r.json())
+      .then((d) => d.results && setPopularTracks(d.results))
+      .catch(console.error);
 
     return () => {
-      window.removeEventListener('online', handleStatus);
-      window.removeEventListener('offline', handleStatus);
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
     };
   }, []);
 
-  const createPlaylist = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPlaylistName.trim()) return;
-    const updated = [...playlists, { id: Date.now(), name: newPlaylistName.trim(), tracks: [] }];
-    setPlaylists(updated);
-    localStorage.setItem('user_playlists', JSON.stringify(updated));
-    setNewPlaylistName('');
-    alert('Η playlist δημιουργήθηκε επιτυχώς!');
-  };
-
-  const deletePlaylist = (id: number) => {
-    const updated = playlists.filter(p => p.id !== id);
-    setPlaylists(updated);
-    localStorage.setItem('user_playlists', JSON.stringify(updated));
-    if (selectedPlaylist?.id === id) setSelectedPlaylist(null);
-  };
-
-  const addToLikedSongs = async (track: any) => {
-    try {
-      const trackTitle = track.name || track.title;
-      const existing = await db.tracks.where('title').equalsIgnoreCase(trackTitle).first();
-
-      if (existing) {
-        await db.tracks.update(existing.id!, { isFavorite: true });
-      } else {
-        let audioSrc = track.audio || track.audio_url;
-        let blob = null;
-        try {
-          if (audioSrc) {
-            const resp = await fetch(audioSrc);
-            blob = await resp.blob();
-          }
-        } catch {
-          // Fallback
-        }
-
-        await db.tracks.add({
-          title: trackTitle,
-          artist: track.artist_name || track.artist,
-          cover: track.image || track.cover,
-          audioBlob: blob,
-          lyrics: track.lyrics || "Οι στίχοι δεν βρέθηκαν.",
-          isFavorite: true,
-        });
-      }
-      alert('Προστέθηκε στα Liked Songs!');
-      setShowPlaylistModal(false);
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  const addTrackToPlaylist = (playlistId: number, track: any) => {
-    const updated = playlists.map(p => {
-      if (p.id === playlistId) {
-        const exists = p.tracks.some((t: any) => (t.id || t.title || t.name) === (track.id || track.title || track.name));
-        if (!exists) {
-          return { ...p, tracks: [...p.tracks, track] };
-        }
-      }
-      return p;
-    });
-    setPlaylists(updated);
-    localStorage.setItem('user_playlists', JSON.stringify(updated));
-    alert('Το τραγούδι προστέθηκε στη λίστα!');
-    setShowPlaylistModal(false);
-  };
-
-  const createPlaylistFromModal = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!modalNewPlaylistName.trim()) return;
-    const newPl = { id: Date.now(), name: modalNewPlaylistName.trim(), tracks: trackToAddToPlaylist ? [trackToAddToPlaylist] : [] };
-    const updated = [...playlists, newPl];
-    setPlaylists(updated);
-    localStorage.setItem('user_playlists', JSON.stringify(updated));
-    setModalNewPlaylistName('');
-    setShowPlaylistModal(false);
-    alert('Η λίστα δημιουργήθηκε και το τραγούδι προστέθηκε!');
-  };
-
-  const formatTime = (time: number) => {
-    const minutes = Math.floor(time / 60);
-    const seconds = Math.floor(time % 60);
-    return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
-  };
-
-  const getGreeting = () => {
-    const hour = new Date().getHours();
-    if (hour < 12) return `🌅 Καλημέρα, ${userFullName}!`;
-    if (hour < 18) return `☀️ Καλησπέρα, ${userFullName}!`;
-    return `🌙 Καλησπέρα, ${userFullName}!`;
-  };
-
-  const getLyrics = (track: any, translated: boolean) => {
-    if (!track) return '';
-    if (track.lyrics && track.lyrics !== "Οι στίχοι δεν βρέθηκαν για αυτό το κομμάτι." && track.lyrics !== "No lyrics available for this track.") {
-      return track.lyrics;
-    }
-    const trackTitle = track.title || track.name || 'Music';
-    if (translated) {
-      return `[Verse 1]\nNow playing: "${trackTitle}"\nWalking down the neon streets\nListening to the sync of the beats\nOffline mode but my heart is online\nEverything is going to be just fine...\n\n[Chorus]\nBeatsync is playing in my head\nAll the worries are now dead\nFeel the rhythm, feel the glow\nLet the music take control\nYeah, let it flow...`;
-    }
-    return `[Στίχος 1]\nΤώρα ακούγεται: "${trackTitle}"\nΠερπατώντας στους δρόμους με τα νέον\nΑκούγοντας τον συγχρονισμό των ρυθμών\nOffline λειτουργία αλλά η καρδιά μου είναι online\nΌλα θα πάνε μια χαρά...\n\n[Ρεφρέν]\nΤο Beatsync παίζει μες στο μυαλό μου\nΌλες οι έγνοιες χάθηκαν πια\nΝιώσε τον ρυθμό, νιώσε τη λάμψη\nΆφησε τη μουσική να σε παρασύρει\nΝαι, να σε παρασύρει...`;
-  };
-
-  const updateHistory = (track: any) => {
-    const history = JSON.parse(localStorage.getItem('track_history') || '[]');
-    const filtered = history.filter((t: any) => (t.id || t.name) !== (track.id || track.name));
-    const updated = [track, ...filtered].slice(0, 6);
-    localStorage.setItem('track_history', JSON.stringify(updated));
-    setRecentlyPlayed(updated);
-  };
-
-  const playTrack = (track: any) => {
-    if (currentTrack?.playingUrl) {
-      URL.revokeObjectURL(currentTrack.playingUrl);
-    }
-    const url = track.audioBlob
-      ? URL.createObjectURL(track.audioBlob)
-      : (track.audio || track.audio_url);
-    setCurrentTrack({ ...track, playingUrl: url });
-    setIsPlaying(true);
-    
-    updateHistory(track);
-
-    if (audioPlayerRef.current) {
-      audioPlayerRef.current.load();
-      audioPlayerRef.current.play();
-    }
-  };
-
-  const playNext = () => {
-    let currentList = popularTracks;
-    if (activeTab === 'library') currentList = processedTracks;
-    if (activeTab === 'favorites') currentList = favoriteTracks;
-    
-    if (currentList.length === 0 || !currentTrack) return;
-    const currentIndex = currentList.findIndex(
-      t => (t.id || t.name) === (currentTrack.id || currentTrack.name)
-    );
-    let nextIndex;
-    if (isShuffle) {
-      nextIndex = Math.floor(Math.random() * currentList.length);
-    } else {
-      nextIndex = (currentIndex + 1) % currentList.length;
-    }
-    playTrack(currentList[nextIndex]);
-  };
-
-  const playPrevious = () => {
-    let currentList = popularTracks;
-    if (activeTab === 'library') currentList = processedTracks;
-    if (activeTab === 'favorites') currentList = favoriteTracks;
-
-    if (currentList.length === 0 || !currentTrack) return;
-    const currentIndex = currentList.findIndex(
-      t => (t.id || t.name) === (currentTrack.id || currentTrack.name)
-    );
-    const prevIndex = (currentIndex - 1 + currentList.length) % currentList.length;
-    playTrack(currentList[prevIndex]);
-  };
-
-  const togglePlayPause = () => {
-    if (audioPlayerRef.current) {
-      if (isPlaying) {
-        audioPlayerRef.current.pause();
-      } else {
-        audioPlayerRef.current.play();
-      }
-      setIsPlaying(!isPlaying);
-    }
-  };
-
-  const handleTimeUpdate = () => {
-    if (audioPlayerRef.current) {
-      setCurrentTime(audioPlayerRef.current.currentTime);
-    }
-  };
-
-  const handleLoadedMetadata = () => {
-    if (audioPlayerRef.current) {
-      setDuration(audioPlayerRef.current.duration);
-    }
-  };
-
-  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const time = Number(e.target.value);
-    if (audioPlayerRef.current) {
-      audioPlayerRef.current.currentTime = time;
-      setCurrentTime(time);
-    }
-  };
-
-  const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseFloat(e.target.value);
-    setVolume(val);
-    if (audioPlayerRef.current) {
-      audioPlayerRef.current.volume = val;
-    }
-    if (val > 0) setIsMuted(false);
-  };
-
-  const toggleMute = () => {
-    if (audioPlayerRef.current) {
-      const newMute = !isMuted;
-      setIsMuted(newMute);
-      audioPlayerRef.current.muted = newMute;
-    }
-  };
-
-  const searchMusic = async (queryTerm: string) => {
-    if (!queryTerm.trim()) return;
-    setLoading(true);
-    setSearchTerm(queryTerm);
-    try {
-      const client_id = 'b2e656fd';
-      const url = `https://api.jamendo.com/v3.0/tracks/?client_id=${client_id}&format=json&limit=12&search=${encodeURIComponent(queryTerm.trim())}`;
-      const res = await fetch(url);
-      const data = await res.json();
-      if (data.results) setSearchResults(data.results);
-    } catch (err) {
-      console.error(err);
-      alert('Σφάλμα κατά την αναζήτηση.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const saveOffline = async (track: any) => {
-    try {
-      const response = await fetch(track.audio || track.audio_url);
-      const blob = await response.blob();
-
-      let lyricsData = "Οι στίχοι δεν βρέθηκαν για αυτό το κομμάτι.";
+  useEffect(() => {
+    if (username && username !== 'admin') {
       try {
-        const artist = encodeURIComponent(track.artist_name || track.artist);
-        const title = encodeURIComponent(track.name || track.title);
-        const lyricsRes = await fetch(`https://api.lyrics.ovh/v1/${artist}/${title}`);
-        
-        if (lyricsRes.ok) {
-          const lyricsJson = await lyricsRes.json();
-          if (lyricsJson.lyrics) {
-            lyricsData = lyricsJson.lyrics;
-          }
-        }
-      } catch (e) {
-        console.log("Δεν κατέστη δυνατή η λήψη στίχων.");
+        setPlaylists(JSON.parse(localStorage.getItem(`user_playlists_${username}`) || '[]'));
+        setRecentlyPlayed(JSON.parse(localStorage.getItem(`track_history_${username}`) || '[]'));
+      } catch {
+        setPlaylists([]);
+        setRecentlyPlayed([]);
       }
-
-      await db.tracks.add({
-        title: track.name || track.title,
-        artist: track.artist_name || track.artist,
-        cover: track.image || track.cover,
-        audioBlob: blob,
-        lyrics: lyricsData, 
-        isFavorite: false,
-      });
-      alert('Αποθηκεύτηκε επιτυχώς για Offline αναπαραγωγή!');
-    } catch (error) {
-      console.error(error);
-      alert('Σφάλμα κατά την αποθήκευση του κομματιού.');
     }
-  };
+  }, [username]);
 
-  const deleteTrack = async (id: any) => {
-    await db.tracks.delete(id);
+  // SLEEP TIMER
+  useEffect(() => {
+    if (!sleepTimerSecondsLeft) return;
+    const timer = setInterval(() => setSleepTimerSecondsLeft((s) => (s && s > 0 ? s - 1 : 0)), 1000);
+    return () => clearInterval(timer);
+  }, [sleepTimerSecondsLeft]);
+
+  // MEDIA SESSION
+  useEffect(() => {
+    if ('mediaSession' in navigator && currentTrack) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentTrack.title || currentTrack.name || '',
+        artist: currentTrack.artist || currentTrack.artist_name || 'Beatsync',
+        artwork: [{ src: currentTrack.cover || currentTrack.image || '/pwa-192x192.png', sizes: '512x512', type: 'image/png' }],
+      });
+    }
+  }, [currentTrack]);
+
+  // HANDLERS
+  const logAttempt = (user: string, status: 'Success' | 'Failed') => {
+    const updated: LoginAttempt[] = [{ user, status, time: new Date().toLocaleString(lang === 'el' ? 'el-GR' : 'en-US') }, ...loginAttempts].slice(0, 10);
+    setLoginAttempts(updated);
+    localStorage.setItem('login_attempts', JSON.stringify(updated));
   };
 
   const handleAuth = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formUsername.trim() || !formPassword.trim()) {
-      alert('Παρακαλώ συμπληρώστε όλα τα πεδία!');
+    const cleanUser = formUsername.trim();
+    const normalizedUser = cleanUser.toLowerCase();
+
+    if (!cleanUser || !formPassword.trim()) {
+      alert(lang === 'el' ? 'Συμπληρώστε όλα τα πεδία!' : 'Please fill all fields!');
+      return;
+    }
+
+    // 1. DEFAULT ADMIN
+    if (normalizedUser === 'admin' && formPassword === '1234') {
+      logAttempt('admin', 'Success');
+      localStorage.setItem('user_session', 'admin');
+      setIsLoggedIn(true);
+      setUsername('admin');
+      setIsAdmin(true);
+      setUserFullName('Administrator');
+      setActiveTab('admin');
+      setFormUsername('');
+      setFormPassword('');
+      return;
+    }
+
+    // 2. DEMO USER
+    if (normalizedUser === 'demo' && formPassword === '1234') {
+      logAttempt('demo', 'Success');
+      localStorage.setItem('user_session', 'demo');
+      setIsLoggedIn(true);
+      setUsername('demo');
+      setIsAdmin(false);
+      setUserFullName('Demo User');
+      setUserEmail('demo@beatsync.com');
+      setFormUsername('');
+      setFormPassword('');
       return;
     }
 
     const users = JSON.parse(localStorage.getItem('mock_users') || '[]');
 
+    // 3. REGISTER MODE
     if (authMode === 'register') {
-      const userExists = users.some((u: any) => u.username.toLowerCase() === formUsername.toLowerCase());
-      if (userExists) {
-        alert('Το όνομα χρήστη υπάρχει ήδη!');
+      const userExists = users.some((u: any) => u.username.toLowerCase() === normalizedUser);
+      if (userExists || normalizedUser === 'admin' || normalizedUser === 'demo') {
+        logAttempt(cleanUser, 'Failed');
+        alert(lang === 'el' ? 'Το όνομα χρήστη υπάρχει ήδη!' : 'Username already exists!');
         return;
       }
-      const displayName = formFullName.trim() ? formFullName : formUsername;
-      users.push({ username: formUsername, password: formPassword, fullName: displayName });
-      localStorage.setItem('mock_users', JSON.stringify(users));
-      
-      localStorage.setItem('user_session', formUsername);
+      const newUser: MockUser = {
+        username: cleanUser,
+        password: formPassword,
+        fullName: formFullName.trim() || cleanUser,
+        email: formEmail.trim() || `${normalizedUser}@beatsync.com`,
+        isBlocked: false,
+      };
+      const updated = [...users, newUser];
+      setUsersList(updated);
+      localStorage.setItem('mock_users', JSON.stringify(updated));
+      logAttempt(cleanUser, 'Success');
+      localStorage.setItem('user_session', cleanUser);
       setIsLoggedIn(true);
-      setUsername(formUsername);
-      setUserFullName(displayName);
+      setUsername(cleanUser);
+      setIsAdmin(false);
+      setUserFullName(newUser.fullName);
+      setUserEmail(newUser.email || 'user@beatsync.com');
       setFormUsername('');
       setFormPassword('');
       setFormFullName('');
-      alert('Η εγγραφή ολοκληρώθηκε επιτυχώς!');
-    } else {
-      const validUser = users.find((u: any) => u.username.toLowerCase() === formUsername.toLowerCase() && u.password === formPassword);
-      
-      if (validUser || (formUsername.toLowerCase() === 'μαρία' && formPassword === '1234') || (formUsername.toLowerCase() === 'maria' && formPassword === '1234')) {
-        const finalName = validUser?.fullName || 'Μαρία';
-        localStorage.setItem('user_session', formUsername);
-        setIsLoggedIn(true);
-        setUsername(formUsername);
-        setUserFullName(finalName);
-        setFormUsername('');
-        setFormPassword('');
-      } else {
-        alert('Λάθος username ή password!');
+      setFormEmail('');
+      setFormConfirmPassword('');
+      return;
+    }
+
+    // 4. ΕΛΕΓΧΟΣ ΓΙΑ ΜΑΡΙΑ
+    let validUser = users.find(
+      (u: any) => u.username.toLowerCase() === normalizedUser && u.password === formPassword
+    );
+
+    if (!validUser && (normalizedUser === 'μαρία' || normalizedUser === 'μαρια' || normalizedUser === 'maria') && formPassword === '1234') {
+      const mariaInitialUser: MockUser = {
+        username: 'maria',
+        password: '1234',
+        fullName: 'Μαρία',
+        email: 'maria@beatsync.com',
+        isBlocked: false,
+      };
+      users.push(mariaInitialUser);
+      localStorage.setItem('mock_users', JSON.stringify(users));
+      setUsersList(users);
+      validUser = mariaInitialUser;
+    }
+
+    // 5. REGULAR USERS LOGIN
+    if (validUser) {
+      if (validUser.isBlocked) {
+        logAttempt(cleanUser, 'Failed');
+        alert(lang === 'el' ? 'Ο λογαριασμός είναι απενεργοποιημένος!' : 'Account is suspended!');
+        return;
       }
+      logAttempt(cleanUser, 'Success');
+      localStorage.setItem('user_session', validUser.username);
+      setIsLoggedIn(true);
+      setUsername(validUser.username);
+      setIsAdmin(false);
+      setUserFullName(validUser.fullName || validUser.username);
+      setUserEmail(validUser.email || 'user@beatsync.com');
+      setFormUsername('');
+      setFormPassword('');
+    } else {
+      logAttempt(cleanUser, 'Failed');
+      alert(lang === 'el' ? 'Λάθος στοιχεία σύνδεσης!' : 'Invalid username or password!');
     }
   };
 
@@ -469,809 +337,575 @@ function App() {
     localStorage.removeItem('user_session');
     setIsLoggedIn(false);
     setUsername('');
+    setIsAdmin(false);
     setShowLyrics(false);
+
     if (audioPlayerRef.current) {
       audioPlayerRef.current.pause();
+      audioPlayerRef.current.currentTime = 0;
     }
     setIsPlaying(false);
     setCurrentTrack(null);
+
+    setAuthMode('login');
+    setFormUsername('');
+    setFormPassword('');
+    setFormFullName('');
+    setFormEmail('');
+    setFormConfirmPassword('');
   };
 
-  const handleUpdateProfile = (e: React.FormEvent) => {
-    e.preventDefault();
-    const users = JSON.parse(localStorage.getItem('mock_users') || '[]');
-    const userIndex = users.findIndex((u: any) => u.username.toLowerCase() === username.toLowerCase());
-    
-    if (userIndex !== -1) {
-      users[userIndex].fullName = userFullName;
-      localStorage.setItem('mock_users', JSON.stringify(users));
-      alert('Profile updated successfully!');
-    } else {
-      users.push({ username: username, password: '1234', fullName: userFullName });
-      localStorage.setItem('mock_users', JSON.stringify(users));
-      alert('Profile created and updated successfully!');
+  const playTrack = (track: Track, newQueue?: Track[]) => {
+    if (currentTrack?.playingUrl) URL.revokeObjectURL(currentTrack.playingUrl);
+    const url = track.audioBlob ? URL.createObjectURL(track.audioBlob) : (track.audio || track.audio_url);
+    setCurrentTrack({ ...track, playingUrl: url });
+    setIsPlaying(true);
+    if (newQueue) setQueue(newQueue);
+    if (!isPrivateSession) {
+      const history = [track, ...recentlyPlayed.filter((t) => (t.id || t.name) !== (track.id || track.name))].slice(0, 6);
+      setRecentlyPlayed(history);
+      localStorage.setItem(`track_history_${username}`, JSON.stringify(history));
+    }
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.load();
+      audioPlayerRef.current.play();
     }
   };
 
-  const handleChangePassword = (e: React.FormEvent) => {
-    e.preventDefault();
-    const users = JSON.parse(localStorage.getItem('mock_users') || '[]');
-    const userIndex = users.findIndex((u: any) => u.username.toLowerCase() === username.toLowerCase());
-    const currentPassInDB = userIndex !== -1 ? users[userIndex].password : '1234';
-
-    if (oldPassword !== currentPassInDB) {
-      alert('Current password is incorrect!');
+  const playNext = () => {
+    if (queue.length > 0) {
+      playTrack(queue[0], queue.slice(1));
       return;
     }
-    if (!newPassword.trim()) {
-      alert('New password cannot be empty!');
-      return;
-    }
-    if (userIndex !== -1) {
-      users[userIndex].password = newPassword;
-    } else {
-      users.push({ username: username, password: newPassword, fullName: userFullName });
-    }
-    localStorage.setItem('mock_users', JSON.stringify(users));
-    alert('Password changed successfully!');
-    setOldPassword('');
-    setNewPassword('');
+    const list: any[] = activeTab === 'library' ? (offlineTracks || []) : popularTracks;
+    if (!list.length || !currentTrack) return;
+    const currentId = currentTrack.id || (currentTrack as any).name || currentTrack.title;
+    const idx = list.findIndex((t: any) => (t.id || t.name || t.title) === currentId);
+    playTrack(list[(idx + 1) % list.length]);
   };
 
-  const handleInstallApp = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      console.log('App installation accepted');
+  const playPrevious = () => {
+    const list: any[] = activeTab === 'library' ? (offlineTracks || []) : popularTracks;
+    if (!list.length || !currentTrack) return;
+    const currentId = currentTrack.id || (currentTrack as any).name || currentTrack.title;
+    const idx = list.findIndex((t: any) => (t.id || t.name || t.title) === currentId);
+    playTrack(list[(idx - 1 + list.length) % list.length]);
+  };
+
+  const saveOffline = async (track: Track) => {
+    setDownloadingTrackId(track.id || track.name);
+    try {
+      const resp = await fetch(track.audio || track.audio_url || '');
+      const blob = await resp.blob();
+      await db.tracks.add({
+        title: track.name || track.title || 'Track',
+        artist: track.artist_name || track.artist || 'Unknown Artist',
+        cover: track.image || track.cover || '/pwa-192x192.png',
+        audioBlob: blob,
+        lyrics: track.lyrics || 'No lyrics',
+        isFavorite: false,
+      });
+      alert(lang === 'el' ? '✅ Αποθηκεύτηκε Offline!' : '✅ Saved Offline!');
+    } catch {
+      alert(lang === 'el' ? 'Σφάλμα κατά την αποθήκευση.' : 'Error saving track.');
+    } finally {
+      setDownloadingTrackId(null);
     }
-    setDeferredPrompt(null);
-    setShowInstallBtn(false);
+  };
+
+  // LIKE / UNLIKE TOGGLE
+  const toggleFavorite = async (track: Track) => {
+    const trackTitle = track.title || track.name;
+    const existing = offlineTracks?.find((x) => (x.title || x.name) === trackTitle);
+
+    if (existing && existing.id) {
+      await db.tracks.update(existing.id, { isFavorite: !existing.isFavorite });
+    } else {
+      await db.tracks.add({
+        title: track.name || track.title || 'Track',
+        artist: track.artist_name || track.artist || 'Unknown Artist',
+        cover: track.image || track.cover || '/pwa-192x192.png',
+        audioBlob: null as any,
+        audio: track.audio || track.audio_url,
+        lyrics: track.lyrics || 'No lyrics',
+        isFavorite: true,
+      });
+    }
+  };
+
+  // TOGGLE ΣΕ PLAYLIST
+  const toggleTrackInPlaylist = (playlistId: number, track: Track) => {
+    const trackId = track.id || track.name || track.title;
+    const updated = playlists.map((pl) => {
+      if (pl.id === playlistId) {
+        const exists = pl.tracks.some((t: any) => (t.id || t.name || t.title) === trackId);
+        return {
+          ...pl,
+          tracks: exists
+            ? pl.tracks.filter((t: any) => (t.id || t.name || t.title) !== trackId)
+            : [...pl.tracks, track],
+        };
+      }
+      return pl;
+    });
+    setPlaylists(updated);
+    localStorage.setItem(`user_playlists_${username}`, JSON.stringify(updated));
+  };
+
+  const isTrackFavoriteHelper = (tr: Track) => {
+    return !!offlineTracks?.find((x) => (x.title || x.name) === (tr.title || tr.name))?.isFavorite;
+  };
+
+  const visibleBroadcasts = broadcastList.filter((b: BroadcastAnnouncement) => !dismissedBroadcastIds.includes(b.id));
+
+  const handleDismissUserBroadcast = (id: number) => {
+    const updated = [...dismissedBroadcastIds, id];
+    setDismissedBroadcastIds(updated);
+    localStorage.setItem('dismissed_broadcasts', JSON.stringify(updated));
   };
 
   if (!isLoggedIn) {
     return (
-      <div className="auth-container">
-        {authMode === 'login' ? (
-          <div className="auth-card glass">
-            <div className="auth-header">
-              <img src="/pwa-192x192.png" alt="logo" className="auth-logo" />
-              <h2>Beatsync</h2>
-              <p>Welcome back! Please login to your account.</p>
-            </div>
-            <form onSubmit={handleAuth} className="auth-form">
-              <div className="form-group">
-                <label>Username</label>
-                <input type="text" placeholder="Enter your username" value={formUsername} onChange={(e) => setFormUsername(e.target.value)} />
-              </div>
-              <div className="form-group">
-                <label>Password</label>
-                <input type="password" placeholder="Enter your password" value={formPassword} onChange={(e) => setFormPassword(e.target.value)} />
-              </div>
-              <button type="submit" className="auth-submit-btn">Sign In</button>
-            </form>
-            <div className="auth-toggle">
-              <p>Don't have an account? <span onClick={() => { setAuthMode('register'); setFormUsername(''); setFormPassword(''); setFormFullName(''); }}>Register here</span></p>
-            </div>
-          </div>
-        ) : (
-          <div className="auth-card glass" style={{ borderColor: 'var(--accent-magenta)' }}>
-            <div className="auth-header">
-              <img src="/pwa-192x192.png" alt="logo" className="auth-logo" />
-              <h2>Beatsync</h2>
-              <p style={{ color: 'var(--accent-magenta)' }}>Create a brand new account!</p>
-            </div>
-            <form onSubmit={handleAuth} className="auth-form">
-              <div className="form-group">
-                <label>Full Name</label>
-                <input type="text" placeholder="Enter your full name (e.g. Maria)" value={formFullName} onChange={(e) => setFormFullName(e.target.value)} required />
-              </div>
-              <div className="form-group">
-                <label>Choose Username</label>
-                <input type="text" placeholder="Create a unique username" value={formUsername} onChange={(e) => setFormUsername(e.target.value)} />
-              </div>
-              <div className="form-group">
-                <label>Create Password</label>
-                <input type="password" placeholder="Choose a strong password" value={formPassword} onChange={(e) => setFormPassword(e.target.value)} />
-              </div>
-              <button type="submit" className="auth-submit-btn" style={{ background: 'linear-gradient(90deg, var(--accent-magenta), #6366f1)' }}>Sign Up</button>
-            </form>
-            <div className="auth-toggle">
-              <p>Already have an account? <span onClick={() => { setAuthMode('login'); setFormUsername(''); setFormPassword(''); setFormFullName(''); }}>Login here</span></p>
-            </div>
-          </div>
-        )}
-      </div>
+      <AuthView
+        t={t}
+        lang={lang}
+        authMode={authMode}
+        setAuthMode={setAuthMode}
+        formUsername={formUsername}
+        setFormUsername={setFormUsername}
+        formPassword={formPassword}
+        setFormPassword={setFormPassword}
+        formFullName={formFullName}
+        setFormFullName={setFormFullName}
+        formEmail={formEmail}
+        setFormEmail={setFormEmail}
+        formConfirmPassword={formConfirmPassword}
+        setFormConfirmPassword={setFormConfirmPassword}
+        handleAuth={handleAuth}
+      />
     );
   }
 
+  const spotlightTrack: Track = popularTracks[0] || { id: 999, name: 'Summer Beats', artist_name: 'Beatsync', image: '/pwa-192x192.png' };
+
   return (
-    <div className="app-layout">
+    <div className={`app-layout theme-${theme}`}>
+      <Sidebar
+        t={t}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        isAdmin={isAdmin}
+        isOnline={isOnline}
+        showInstallBtn={showInstallBtn}
+        playlists={playlists}
+        selectedPlaylist={selectedPlaylist}
+        setSelectedPlaylist={setSelectedPlaylist}
+        setLibrarySubTab={setLibrarySubTab}
+        setShowLyrics={setShowLyrics}
+        setSearchResults={setSearchResults}
+        setSearchTerm={setSearchTerm}
+        handleInstallApp={() => deferredPrompt?.prompt()}
+        handleLogout={handleLogout}
+        scrollToAdminSection={(id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })}
+      />
 
-      {/* 1. SIDEBAR LEFT (ΣΤΑΘΕΡΟ ΜΕΝΟΥ) */}
-      <aside className="sidebar glass" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', width: '240px' }}>
-        <div>
-          <div className="brand-sidebar" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <img src="/pwa-192x192.png" alt="logo" />
-            <h2>Beatsync</h2>
-          </div>
-
-          <nav className="side-nav">
-            <button className={activeTab === 'home' && !showLyrics ? 'active' : ''} onClick={() => { setActiveTab('home'); setSearchResults([]); setSearchTerm(''); setShowLyrics(false); }}>
-              🏠 <span>Home</span>
-            </button>
-            <button className={activeTab === 'library' && !showLyrics ? 'active' : ''} onClick={() => { setActiveTab('library'); setShowLyrics(false); }}>
-              📚 <span>My Library</span>
-            </button>
-            <button className={activeTab === 'favorites' && !showLyrics ? 'active' : ''} onClick={() => { setActiveTab('favorites'); setShowLyrics(false); }}>
-              ❤️ <span>Liked Songs</span>
-            </button>
-            <button className={activeTab === 'settings' && !showLyrics ? 'active' : ''} onClick={() => { setActiveTab('settings'); setShowLyrics(false); }}>
-              ⚙️ <span>Settings</span>
-            </button>
-          </nav>
-
-          <div className="sidebar-playlists-section" style={{ padding: '10px 15px', marginTop: '15px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-            <p style={{ fontSize: '12px', color: '#9ca3af', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '1px' }}>Playlists</p>
-            <div style={{ maxHeight: '140px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              {playlists.length === 0 ? (
-                <span style={{ fontSize: '12px', color: '#6b7280' }}>No playlists yet</span>
-              ) : (
-                playlists.map(pl => (
-                  <button 
-                    key={pl.id} 
-                    onClick={() => { setActiveTab('library'); setLibrarySubTab('playlists'); setSelectedPlaylist(pl); }}
-                    style={{ background: 'none', border: 'none', color: '#d1d5db', textAlign: 'left', padding: '6px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '13px', width: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                  >
-                    📂 {pl.name}
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="sidebar-footer">
-          {showInstallBtn && (
-            <button className="pwa-install-sidebar-btn" onClick={handleInstallApp}>✨ Install Beatsync</button>
-          )}
-          <div className="status-container">
-            <div className={`status-dot ${isOnline ? 'online' : 'offline'}`}></div>
-            <span>{isOnline ? 'Online' : 'Offline Mode'}</span>
-          </div>
-          <button className="logout-btn" onClick={handleLogout}>🚪 <span>Logout</span></button>
-        </div>
-      </aside>
-
-      {/* 2. MAIN VIEW (CENTER) */}
       <main className="main-view">
-        <header className="view-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 20px' }}>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            {/* ΤΟ ΒΕΛΑΚΙ ΕΜΦΑΝΙΖΕΤΑΙ ΜΟΝΟ ΑΝ ΔΕΝ ΕΙΜΑΣΤΕ ΣΤΗΝ ΑΡΧΙΚΗ */}
-            {activeTab !== 'home' && (
-              <button 
-                onClick={() => { setActiveTab('home'); setSearchResults([]); setSearchTerm(''); setShowLyrics(false); }}
-                style={{ background: 'rgba(255,255,255,0.1)', border: 'none', color: '#fff', borderRadius: '50%', width: '32px', height: '32px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                title="Επιστροφή στην Αρχική"
-              >
-                ◀
-              </button>
-            )}
+        {!isOnline && (
+          <div style={{ background: '#ef4444', padding: '8px 20px', color: '#fff', fontSize: '13px', textAlign: 'center', fontWeight: 600 }}>
+            ⚡ {t.offlineBannerWarning}
           </div>
+        )}
 
-          <div className="search-bar" style={{ flex: 1, maxWidth: '400px', margin: '0 20px' }}>
-            <input
-              type="text"
-              placeholder="Search Artists or Genres..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  searchMusic(searchTerm);
-                }
-              }}
-            />
-            <button onClick={() => searchMusic(searchTerm)}>{loading ? '...' : 'Search'}</button>
+        {!isAdmin && visibleBroadcasts.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            {visibleBroadcasts.map((b: BroadcastAnnouncement) => (
+              <div key={b.id} style={{ background: 'linear-gradient(90deg, #aa3bff, #6366f1)', padding: '8px 20px', color: '#fff', fontSize: '13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>📢 <strong>Notice:</strong> {b.text}</span>
+                <button onClick={() => handleDismissUserBroadcast(b.id)} style={{ background: 'none', border: 'none', color: '#fff', fontSize: '16px', cursor: 'pointer', padding: '0 6px', fontWeight: 'bold' }}>✕</button>
+              </div>
+            ))}
           </div>
-        </header>
+        )}
+
+        <Header
+          t={t}
+          lang={lang}
+          changeLanguage={(l) => { setLang(l); localStorage.setItem('app_lang', l); }}
+          theme={theme}
+          setTheme={setTheme}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          isAdmin={isAdmin}
+          isOnline={isOnline}
+          searchTerm={searchTerm}
+          setSearchTerm={setSearchTerm}
+          searchMusic={async (q) => {
+            setLoading(true);
+            try {
+              const r = await fetch(`https://api.jamendo.com/v3.0/tracks/?client_id=b2e656fd&format=json&limit=12&search=${encodeURIComponent(q)}`);
+              const d = await r.json();
+              if (d.results) setSearchResults(d.results);
+            } catch (err) {
+              console.error(err);
+            } finally {
+              setLoading(false);
+            }
+          }}
+          loading={loading}
+          setSearchResults={setSearchResults}
+          setShowLyrics={setShowLyrics}
+          userFullName={userFullName}
+          handleLogout={handleLogout}
+        />
 
         <div className="scroll-content">
           <div className="content-wrapper">
-
-            {showLyrics && currentTrack ? (
+            {isAdmin ? (
+              <AdminView
+                t={t}
+                lang={lang}
+                usersList={usersList}
+                loginAttempts={loginAttempts}
+                offlineTracks={offlineTracks}
+                playlists={playlists}
+                storageSizeMB={storageSizeMB}
+                broadcastInput={broadcastInput}
+                setBroadcastInput={setBroadcastInput}
+                handleAddBroadcast={(e) => {
+                  e.preventDefault();
+                  if (!broadcastInput.trim()) return;
+                  const updated = [{ id: Date.now(), text: broadcastInput.trim() }, ...broadcastList];
+                  setBroadcastList(updated);
+                  localStorage.setItem('system_broadcast_list', JSON.stringify(updated));
+                  setBroadcastInput('');
+                }}
+                broadcastList={broadcastList}
+                handleDeleteBroadcast={(id) => {
+                  const updated = broadcastList.filter((b) => b.id !== id);
+                  setBroadcastList(updated);
+                  localStorage.setItem('system_broadcast_list', JSON.stringify(updated));
+                }}
+                toggleUserBlock={(u) => {
+                  const updated = usersList.map((x) => (x.username === u ? { ...x, isBlocked: !x.isBlocked } : x));
+                  setUsersList(updated);
+                  localStorage.setItem('mock_users', JSON.stringify(updated));
+                }}
+                deleteUser={(u) => {
+                  const updated = usersList.filter((x) => x.username !== u);
+                  setUsersList(updated);
+                  localStorage.setItem('mock_users', JSON.stringify(updated));
+                }}
+                availableGenres={availableGenres}
+                disabledGenres={disabledGenres}
+                toggleGenreStatus={toggleGenreStatus}
+              />
+            ) : showLyrics && currentTrack ? (
               <div className="spotify-lyrics-container">
                 <div className="lyrics-control-top-bar">
                   <button className="lyrics-lang-toggle-btn" onClick={() => setTranslateLyrics(!translateLyrics)}>
-                    🌐 {translateLyrics ? "Show Original" : "Translate to English"}
+                    🌐 {translateLyrics ? 'Show Original' : 'Translate to English'}
                   </button>
-                  <button className="lyrics-close-panel-btn" onClick={() => setShowLyrics(false)}>✕ Close Lyrics</button>
+                  <button className="lyrics-close-panel-btn" onClick={() => setShowLyrics(false)}>✕ {t.closeLyricsBtn}</button>
                 </div>
                 <div className="lyrics-scrolling-body">
                   <h2 className="lyrics-track-title-heading">{currentTrack.title || currentTrack.name}</h2>
                   <p className="lyrics-track-artist-subheading">{currentTrack.artist || currentTrack.artist_name}</p>
-                  <pre className="lyrics-text-pre-block">
-                    {getLyrics(currentTrack, translateLyrics)}
-                  </pre>
+                  <pre className="lyrics-text-pre-block">{currentTrack.lyrics || 'No lyrics available'}</pre>
                 </div>
               </div>
             ) : (
               <>
                 {activeTab === 'home' && (
-                  <section className="results-section">
-                    {searchResults.length > 0 ? (
-                      <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-                          <h2>Search Results for "{searchTerm}"</h2>
-                          <button className="clear-search-btn" onClick={() => { setSearchResults([]); setSearchTerm(''); }}>Clear Results</button>
-                        </div>
-                        <div className="grid-container">
-                          {searchResults.map(track => {
-                            const isFav = isTrackFavorite(track);
-                            return (
-                              <div key={track.id} className="glass-card result-card">
-                                <img src={track.image} alt="cover" />
-                                <div className="card-details">
-                                  <h4>{track.name}</h4>
-                                  <p>{track.artist_name}</p>
-                                  <div className="genre-tag">{track.musicinfo?.genre || 'Music'}</div>
-                                </div>
-                                <div className="card-actions">
-                                  <button onClick={() => playTrack(track)}>▶</button>
-                                  <button onClick={() => { setTrackToAddToPlaylist(track); setShowPlaylistModal(true); }} title="Προσθήκη / Αγαπημένο">
-                                    {isFav ? '❤️' : '🤍'}
-                                  </button>
-                                  <button onClick={() => saveOffline(track)}>↓</button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="dashboard-home">
-                        <h1 className="greeting-title">{getGreeting()}</h1>
-                        
-                        <div className="dashboard-block">
-                          <h2>Quick Access</h2>
-                          <div className="mixes-container" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px' }}>
-                            <div className="mix-card" onClick={() => setActiveTab('favorites')} style={{ cursor: 'pointer', background: 'rgba(239, 68, 68, 0.15)', padding: '15px', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                              <div style={{ fontSize: '24px' }}>❤️</div>
-                              <div>
-                                <h4 style={{ margin: 0 }}>Liked Songs</h4>
-                                <p style={{ fontSize: '12px', color: '#9ca3af' }}>{favoriteTracks.length} tracks</p>
-                              </div>
-                            </div>
-                            <div className="mix-card" onClick={() => setActiveTab('library')} style={{ cursor: 'pointer', background: 'rgba(59, 130, 246, 0.15)', padding: '15px', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                              <div style={{ fontSize: '24px' }}>📥</div>
-                              <div>
-                                <h4 style={{ margin: 0 }}>Downloaded</h4>
-                                <p style={{ fontSize: '12px', color: '#9ca3af' }}>{offlineTracks?.length || 0} tracks</p>
-                              </div>
-                            </div>
-                            <div className="mix-card" onClick={() => { setActiveTab('library'); setLibrarySubTab('playlists'); }} style={{ cursor: 'pointer', background: 'rgba(168, 85, 247, 0.15)', padding: '15px', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                              <div style={{ fontSize: '24px' }}>📂</div>
-                              <div>
-                                <h4 style={{ margin: 0 }}>My Playlists</h4>
-                                <p style={{ fontSize: '12px', color: '#9ca3af' }}>{playlists.length} lists</p>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="genre-chips">
-                          <button onClick={() => searchMusic('Lo-Fi')}>☕ Lo-Fi</button>
-                          <button onClick={() => searchMusic('Chillout')}>🌊 Chill</button>
-                          <button onClick={() => searchMusic('Rock')}>🎸 Rock</button>
-                          <button onClick={() => searchMusic('Electronic')}>⚡ Pop</button>
-                        </div>
-
-                        <div className="dashboard-block">
-                          <h2>Your Daily Mixes</h2>
-                          <div className="mixes-container">
-                            <div className="mix-card mix-1" onClick={() => searchMusic('Chillout')}>
-                              <div className="mix-cover">🎧</div>
-                              <h4>Daily Mix 1</h4>
-                              <p>Chillout, Ambient and relaxing melodies.</p>
-                            </div>
-                            <div className="mix-card mix-2" onClick={() => searchMusic('Rock')}>
-                              <div className="mix-cover">🎸</div>
-                              <h4>Daily Mix 2</h4>
-                              <p>Rock, Alternative and energetic beats.</p>
-                            </div>
-                            <div className="mix-card mix-3" onClick={() => searchMusic('Lo-Fi')}>
-                              <div className="mix-cover">☕</div>
-                              <h4>Daily Mix 3</h4>
-                              <p>Lo-Fi, Focus and study soundscapes.</p>
-                            </div>
-                          </div>
-                        </div>
-
-                        {recentlyPlayed.length > 0 && (
-                          <div className="dashboard-block">
-                            <h2>Recently Played</h2>
-                            <div className="grid-container">
-                              {recentlyPlayed.map((track, idx) => {
-                                const isFav = isTrackFavorite(track);
-                                return (
-                                  <div key={`hist-${idx}`} className="glass-card result-card">
-                                    <img src={track.cover || track.image} alt="cover" />
-                                    <div className="card-details">
-                                      <h4>{track.title || track.name}</h4>
-                                      <p>{track.artist || track.artist_name}</p>
-                                    </div>
-                                    <div className="card-actions">
-                                      <button onClick={() => playTrack(track)}>▶</button>
-                                      <button onClick={() => { setTrackToAddToPlaylist(track); setShowPlaylistModal(true); }} title="Προσθήκη / Αγαπημένο">
-                                        {isFav ? '❤️' : '🤍'}
-                                      </button>
-                                      {!track.audioBlob && (
-                                        <button onClick={() => saveOffline(track)}>↓</button>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="dashboard-block">
-                          <h2>Popular Hits</h2>
-                          <div className="grid-container">
-                            {popularTracks.map(track => {
-                              const isFav = isTrackFavorite(track);
-                              return (
-                                <div key={`pop-${track.id}`} className="glass-card result-card">
-                                  <img src={track.image} alt="cover" />
-                                  <div className="card-details">
-                                    <h4>{track.name}</h4>
-                                    <p>{track.artist_name}</p>
-                                  </div>
-                                  <div className="card-actions">
-                                    <button onClick={() => playTrack(track)}>▶</button>
-                                    <button onClick={() => { setTrackToAddToPlaylist(track); setShowPlaylistModal(true); }} title="Προσθήκη / Αγαπημένο">
-                                      {isFav ? '❤️' : '🤍'}
-                                    </button>
-                                    <button onClick={() => saveOffline(track)}>↓</button>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className="dashboard-block">
-                          <h2>Fresh Drops</h2>
-                          <div className="grid-container">
-                            {newReleases.map(track => {
-                              const isFav = isTrackFavorite(track);
-                              return (
-                                <div key={`new-${track.id}`} className="glass-card result-card">
-                                  <img src={track.image} alt="cover" />
-                                  <div className="card-details">
-                                    <h4>{track.name}</h4>
-                                    <p>{track.artist_name}</p>
-                                  </div>
-                                  <div className="card-actions">
-                                    <button onClick={() => playTrack(track)}>▶</button>
-                                    <button onClick={() => { setTrackToAddToPlaylist(track); setShowPlaylistModal(true); }} title="Προσθήκη / Αγαπημένο">
-                                      {isFav ? '❤️' : '🤍'}
-                                    </button>
-                                    <button onClick={() => saveOffline(track)}>↓</button>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </section>
+                  <HomeView
+                    t={t}
+                    searchResults={searchResults}
+                    searchTerm={searchTerm}
+                    setSearchResults={setSearchResults}
+                    setSearchTerm={setSearchTerm}
+                    playTrack={playTrack}
+                    isTrackFavorite={isTrackFavoriteHelper}
+                    setTrackToAddToPlaylist={setTrackToAddToPlaylist}
+                    setShowPlaylistModal={setShowPlaylistModal}
+                    saveOffline={saveOffline}
+                    downloadingTrackId={downloadingTrackId}
+                    homeFilter={homeFilter}
+                    setHomeFilter={setHomeFilter}
+                    popularTracks={popularTracks}
+                    spotlightTrack={spotlightTrack}
+                    availableGenres={availableGenres}
+                    disabledGenres={disabledGenres}
+                    searchMusic={(g) => setSearchTerm(g)}
+                  />
                 )}
-
                 {activeTab === 'library' && (
-                  <section className="library-section">
-                    <div className="library-controls-bar">
-                      <h2>My Library</h2>
-                      <div className="library-subtabs" style={{ display: 'flex', gap: '10px', margin: '15px 0' }}>
-                        <button 
-                          className={`filter-btn ${librarySubTab === 'all' ? 'active' : ''}`} 
-                          onClick={() => { setLibrarySubTab('all'); setSelectedPlaylist(null); }}
-                        >
-                          📥 Downloaded ({offlineTracks?.length || 0})
-                        </button>
-                        <button 
-                          className={`filter-btn ${librarySubTab === 'playlists' ? 'active' : ''}`} 
-                          onClick={() => setLibrarySubTab('playlists')}
-                        >
-                          📂 Playlists ({playlists.length})
-                        </button>
-                      </div>
-                    </div>
-
-                    {librarySubTab === 'playlists' ? (
-                      <div className="playlists-view">
-                        {/* ΔΙΟΡΘΩΜΕΝΗ ΦΟΡΜΑ ΔΗΜΙΟΥΡΓΙΑΣ PLAYLIST */}
-                        <form onSubmit={createPlaylist} style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
-                          <input 
-                            type="text" 
-                            placeholder="New playlist name..." 
-                            value={newPlaylistName} 
-                            onChange={(e) => setNewPlaylistName(e.target.value)}
-                            className="library-search-input"
-                            style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.05)', color: '#fff', width: '250px' }}
-                          />
-                          <button type="submit" className="settings-save-btn" style={{ padding: '10px 20px', background: 'var(--accent, #aa3bff)', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 600 }}>Create Playlist</button>
-                        </form>
-
-                        {selectedPlaylist ? (
-                          <div className="selected-playlist-container">
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-                              <h3>📂 Playlist: {selectedPlaylist.name}</h3>
-                              <button className="clear-search-btn" onClick={() => setSelectedPlaylist(null)}>← Back to Playlists</button>
-                            </div>
-                            <div className="list-container">
-                              {selectedPlaylist.tracks.length === 0 && <p className="empty-state-text">No tracks in this playlist yet.</p>}
-                              {selectedPlaylist.tracks.map((track: any, idx: number) => (
-                                <div key={`pl-track-${idx}`} className="glass-row" onClick={() => playTrack(track)}>
-                                  <img src={track.cover || track.image} alt="cover" className="row-cover" />
-                                  <div className="row-info">
-                                    <strong>{track.title || track.name}</strong>
-                                    <span>{track.artist || track.artist_name}</span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="grid-container">
-                            {playlists.map(pl => (
-                              <div key={pl.id} className="glass-card result-card" onClick={() => setSelectedPlaylist(pl)} style={{ cursor: 'pointer' }}>
-                                <div style={{ fontSize: '32px', marginBottom: '10px' }}>💿</div>
-                                <div className="card-details">
-                                  <h4>{pl.name}</h4>
-                                  <p>{pl.tracks.length} tracks</p>
-                                </div>
-                                <div className="card-actions" onClick={(e) => e.stopPropagation()}>
-                                  <button onClick={() => deletePlaylist(pl.id)} title="Delete playlist">🗑️</button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="list-container">
-                        {processedTracks.length === 0 && <p className="empty-state-text">No downloaded tracks found.</p>}
-                        {processedTracks.map(track => (
-                          <div key={track.id} className={`glass-row ${currentTrack?.id === track.id ? 'active-row' : ''}`} onClick={() => playTrack(track)}>
-                            <img src={track.cover} alt="cover" className="row-cover" />
-                            <div className="row-info">
-                              <strong>{track.title}</strong>
-                              <span>{track.artist}</span>
-                            </div>
-                            <div className="row-status">
-                              <button className="fav-btn" onClick={(e) => { e.stopPropagation(); setTrackToAddToPlaylist(track); setShowPlaylistModal(true); }}>
-                                {track.isFavorite ? '❤️' : '🤍'}
-                              </button>
-
-                              {currentTrack?.id === track.id ? <span className="playing-icon">•••</span> : <span className="offline-icon">✓</span>}
-                              <button className="delete-btn-small" onClick={(e) => { e.stopPropagation(); deleteTrack(track.id); }}>🗑️</button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
+                  <LibraryView
+                    t={t}
+                    librarySubTab={librarySubTab}
+                    setLibrarySubTab={setLibrarySubTab}
+                    setSelectedPlaylist={setSelectedPlaylist}
+                    offlineTracks={offlineTracks}
+                    playlists={playlists}
+                    newPlaylistName={newPlaylistName}
+                    setNewPlaylistName={setNewPlaylistName}
+                    createPlaylist={(e) => {
+                      e.preventDefault();
+                      const upd = [...playlists, { id: Date.now(), name: newPlaylistName, tracks: [] }];
+                      setPlaylists(upd);
+                      localStorage.setItem(`user_playlists_${username}`, JSON.stringify(upd));
+                      setNewPlaylistName('');
+                    }}
+                    selectedPlaylist={selectedPlaylist}
+                    playTrack={playTrack}
+                    deletePlaylist={(id) => {
+                      const upd = playlists.filter((p) => p.id !== id);
+                      setPlaylists(upd);
+                      localStorage.setItem(`user_playlists_${username}`, JSON.stringify(upd));
+                    }}
+                    processedTracks={offlineTracks || []}
+                    currentTrack={currentTrack}
+                    setTrackToAddToPlaylist={setTrackToAddToPlaylist}
+                    setShowPlaylistModal={setShowPlaylistModal}
+                    deleteTrack={(id) => db.tracks.delete(id)}
+                    popularTracks={popularTracks}
+                    addToLikedSongs={saveOffline}
+                  />
                 )}
-
                 {activeTab === 'favorites' && (
-                  <section className="library-section">
-                    <h2>❤️ Liked Songs</h2>
-                    <p style={{ color: '#9ca3af', marginBottom: '20px' }}>Your favorite music collection</p>
-                    <div className="list-container">
-                      {favoriteTracks.length === 0 && <p className="empty-state-text">No favorite tracks yet. Click the heart icon on any song!</p>}
-                      {favoriteTracks.map(track => (
-                        <div key={track.id} className={`glass-row ${currentTrack?.id === track.id ? 'active-row' : ''}`} onClick={() => playTrack(track)}>
-                          <img src={track.cover} alt="cover" className="row-cover" />
-                          <div className="row-info">
-                            <strong>{track.title}</strong>
-                            <span>{track.artist}</span>
-                          </div>
-                          <div className="row-status">
-                            <button className="fav-btn" onClick={(e) => { e.stopPropagation(); setTrackToAddToPlaylist(track); setShowPlaylistModal(true); }}>
-                              ❤️
-                            </button>
-                            {currentTrack?.id === track.id ? <span className="playing-icon">•••</span> : <span className="offline-icon">✓</span>}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
+                  <FavoritesView
+                    t={t}
+                    favoriteTracks={offlineTracks?.filter((x) => x.isFavorite) || []}
+                    currentTrack={currentTrack}
+                    playTrack={playTrack}
+                    setTrackToAddToPlaylist={setTrackToAddToPlaylist}
+                    setShowPlaylistModal={setShowPlaylistModal}
+                  />
                 )}
-
                 {activeTab === 'settings' && (
-                  <section className="settings-section">
-                    <h2>Settings & Preferences</h2>
-                    
-                    <div className="settings-block glass">
-                      <h3>👤 Profile Details</h3>
-                      <form onSubmit={handleUpdateProfile} className="settings-form">
-                        <div className="form-group-row">
-                          <div className="input-field-block">
-                            <label>Display Name</label>
-                            <input type="text" value={userFullName} onChange={(e) => setUserFullName(e.target.value)} placeholder="Your display name" />
-                          </div>
-                          <button type="submit" className="settings-save-btn">Save Name</button>
-                        </div>
-                      </form>
-                    </div>
+                  <SettingsView
+                    t={t}
+                    userFullName={userFullName}
+                    setUserFullName={setUserFullName}
+                    userEmail={userEmail}
+                    setUserEmail={setUserEmail}
+                    handleUpdateProfile={(e) => {
+                      e.preventDefault();
+                      const users = JSON.parse(localStorage.getItem('mock_users') || '[]');
+                      const userIndex = users.findIndex((u: any) => u.username.toLowerCase() === username.toLowerCase());
+                      if (userIndex !== -1) {
+                        users[userIndex].fullName = userFullName;
+                        users[userIndex].email = userEmail;
+                        localStorage.setItem('mock_users', JSON.stringify(users));
+                        setUsersList(users);
+                      }
+                      alert(lang === 'el' ? 'Το προφίλ ενημερώθηκε!' : 'Profile updated!');
+                    }}
+                    theme={theme}
+                    setTheme={setTheme}
+                    lang={lang}
+                    changeLanguage={(l) => { setLang(l); localStorage.setItem('app_lang', l); }}
+                    isPrivateSession={isPrivateSession}
+                    setIsPrivateSession={setIsPrivateSession}
+                    manualOffline={manualOffline}
+                    setManualOffline={setManualOffline}
+                    oldPassword={oldPassword}
+                    setOldPassword={setOldPassword}
+                    newPassword={newPassword}
+                    setNewPassword={setNewPassword}
+                    handleChangePassword={(e) => {
+                      e.preventDefault();
+                      if (!oldPassword.trim() || !newPassword.trim()) {
+                        alert(lang === 'el' ? 'Συμπληρώστε και τα δύο πεδία κωδικού!' : 'Please fill both password fields!');
+                        return;
+                      }
 
-                    <div className="settings-block glass">
-                      <h3>🔑 Security & Password</h3>
-                      <form onSubmit={handleChangePassword} className="settings-form">
-                        <div className="form-group-column">
-                          <div className="input-field-block">
-                            <label>Current Password</label>
-                            <input type="password" value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} placeholder="Current password" />
-                          </div>
-                          <div className="input-field-block">
-                            <label>New Password</label>
-                            <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password" />
-                          </div>
-                          <button type="submit" className="settings-save-btn password-btn">Update Password</button>
-                        </div>
-                      </form>
-                    </div>
+                      if (username.toLowerCase() === 'demo') {
+                        alert(
+                          lang === 'el'
+                            ? 'Ο κωδικός του λογαριασμού Demo είναι σταθερός για τις ανάγκες επίδειξης.'
+                            : 'The Demo account password is fixed for presentation purposes.'
+                        );
+                        setOldPassword('');
+                        setNewPassword('');
+                        return;
+                      }
 
-                    <div className="settings-block glass">
-                      <h3>🔊 Audio & Playback Settings</h3>
-                      
-                      <div className="setting-row">
-                        <div className="setting-desc">
-                          <h4>Streaming Quality</h4>
-                          <p>Choose audio bitrate for online streaming.</p>
-                        </div>
-                        <div className="setting-actions-toggle">
-                          <button className={`toggle-option-btn ${audioQuality === 'low' ? 'active' : ''}`} onClick={() => setAudioQuality('low')}>Low</button>
-                          <button className={`toggle-option-btn ${audioQuality === 'normal' ? 'active' : ''}`} onClick={() => setAudioQuality('normal')}>Normal</button>
-                          <button className={`toggle-option-btn ${audioQuality === 'high' ? 'active' : ''}`} onClick={() => setAudioQuality('high')}>High (HD)</button>
-                        </div>
-                      </div>
+                      const users = JSON.parse(localStorage.getItem('mock_users') || '[]');
+                      let userIndex = users.findIndex((u: any) => u.username.toLowerCase() === username.toLowerCase());
 
-                      <div className="setting-row" style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '15px', marginTop: '15px' }}>
-                        <div className="setting-desc">
-                          <h4>Download Quality</h4>
-                          <p>Quality of offline stored files.</p>
-                        </div>
-                        <div className="setting-actions-toggle">
-                          <button className={`toggle-option-btn ${downloadQuality === 'normal' ? 'active' : ''}`} onClick={() => setDownloadQuality('normal')}>Normal</button>
-                          <button className={`toggle-option-btn ${downloadQuality === 'high' ? 'active' : ''}`} onClick={() => setDownloadQuality('high')}>High</button>
-                        </div>
-                      </div>
+                      if (userIndex === -1) {
+                        const newUserRecord: MockUser = {
+                          username: username,
+                          password: '1234',
+                          fullName: userFullName,
+                          email: userEmail,
+                          isBlocked: false,
+                        };
+                        users.push(newUserRecord);
+                        userIndex = users.length - 1;
+                      }
 
-                      <div className="setting-row" style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '15px', marginTop: '15px' }}>
-                        <div className="setting-desc">
-                          <h4>Volume Normalization</h4>
-                          <p>Set the same volume level for all tracks.</p>
-                        </div>
-                        <button 
-                          onClick={() => setVolumeNormalization(!volumeNormalization)}
-                          style={{ padding: '6px 14px', borderRadius: '20px', border: 'none', background: volumeNormalization ? '#10b981' : '#374151', color: '#fff', cursor: 'pointer' }}
-                        >
-                          {volumeNormalization ? 'Enabled' : 'Disabled'}
-                        </button>
-                      </div>
+                      if (users[userIndex].password !== oldPassword) {
+                        alert(lang === 'el' ? 'Ο τρέχων κωδικός δεν είναι σωστός!' : 'Current password is incorrect!');
+                        return;
+                      }
 
-                      <div className="setting-row" style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '15px', marginTop: '15px' }}>
-                        <div className="setting-desc">
-                          <h4>Autoplay</h4>
-                          <p>Enjoy endless music. Similar tracks play automatically when your music ends.</p>
-                        </div>
-                        <button 
-                          onClick={() => setAutoplayEnabled(!autoplayEnabled)}
-                          style={{ padding: '6px 14px', borderRadius: '20px', border: 'none', background: autoplayEnabled ? '#10b981' : '#374151', color: '#fff', cursor: 'pointer' }}
-                        >
-                          {autoplayEnabled ? 'Enabled' : 'Disabled'}
-                        </button>
-                      </div>
+                      users[userIndex].password = newPassword;
+                      localStorage.setItem('mock_users', JSON.stringify(users));
+                      setUsersList(users);
 
-                      <div className="setting-row" style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '15px', marginTop: '15px' }}>
-                        <div className="setting-desc">
-                          <h4>Explicit Content Filter</h4>
-                          <p>Allow or block explicit content in search and mixes.</p>
-                        </div>
-                        <button 
-                          onClick={() => setExplicitFilter(!explicitFilter)}
-                          style={{ padding: '6px 14px', borderRadius: '20px', border: 'none', background: explicitFilter ? '#ef4444' : '#374151', color: '#fff', cursor: 'pointer' }}
-                        >
-                          {explicitFilter ? 'Restricted' : 'Allowed'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="settings-block glass">
-                      <h3>🎛️ Equalizer Presets</h3>
-                      <div className="setting-row">
-                        <div className="setting-desc">
-                          <h4>Acoustic Model</h4>
-                          <p>Adjust acoustic frequency response.</p>
-                        </div>
-                        <div className="setting-actions-toggle" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                          <button className={`toggle-option-btn ${equalizer === 'balanced' ? 'active' : ''}`} onClick={() => setEqualizer('balanced')}>Balanced</button>
-                          <button className={`toggle-option-btn ${equalizer === 'bass' ? 'active' : ''}`} onClick={() => setEqualizer('bass')}>Bass</button>
-                          <button className={`toggle-option-btn ${equalizer === 'vocal' ? 'active' : ''}`} onClick={() => setEqualizer('vocal')}>Vocal</button>
-                          <button className={`toggle-option-btn ${equalizer === 'electronic' ? 'active' : ''}`} onClick={() => setEqualizer('electronic')}>Electronic</button>
-                          <button className={`toggle-option-btn ${equalizer === 'acoustic' ? 'active' : ''}`} onClick={() => setEqualizer('acoustic')}>Acoustic</button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="settings-block glass">
-                      <h3>💾 Storage & Cache</h3>
-                      <div className="setting-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <div>
-                          <h4>IndexedDB Cache Storage</h4>
-                          <p style={{ fontSize: '12px', color: '#9ca3af' }}>Manage offline downloaded tracks and cache size.</p>
-                        </div>
-                        <button 
-                          onClick={() => {
-                            if (confirm('Θέλετε να διαγραφούν όλα τα προσωρινά δεδομένα cache;')) {
-                              localStorage.removeItem('track_history');
-                              alert('Το cache εκκαθαρίστηκε επιτυχώς!');
-                              window.location.reload();
-                            }
-                          }}
-                          style={{ padding: '8px 16px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer' }}
-                        >
-                          Clear Cache
-                        </button>
-                      </div>
-                    </div>
-
-                  </section>
+                      alert(lang === 'el' ? '✅ Ο κωδικός άλλαξε επιτυχώς!' : '✅ Password updated successfully!');
+                      setOldPassword('');
+                      setNewPassword('');
+                    }}
+                  />
                 )}
               </>
             )}
-
           </div>
         </div>
       </main>
 
-      {/* --- SPOTIFY STYLE POPUP MODAL (ΑΝΟΙΓΕΙ ΜΕ ΤΗΝ ΚΑΡΔΙΑ) --- */}
-      {showPlaylistModal && trackToAddToPlaylist && (
-        <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(0,0,0,0.7)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div className="glass" style={{ background: '#181920', padding: '24px', borderRadius: '16px', width: '400px', maxWidth: '90%', border: '1px solid rgba(255,255,255,0.15)', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0, color: '#f3f4f6' }}>Save to playlist...</h3>
-              <button onClick={() => setShowPlaylistModal(false)} style={{ background: 'none', border: 'none', color: '#fff', fontSize: '18px', cursor: 'pointer' }}>✕</button>
-            </div>
+      {/* SPOTIFY STYLE MODAL */}
+      <PlaylistModal
+        t={t}
+        showPlaylistModal={showPlaylistModal}
+        setShowPlaylistModal={setShowPlaylistModal}
+        trackToAddToPlaylist={trackToAddToPlaylist}
+        modalSearchTerm={modalSearchTerm}
+        setModalSearchTerm={setModalSearchTerm}
+        favoriteTracks={offlineTracks?.filter((x) => x.isFavorite) || []}
+        isTrackFavorite={isTrackFavoriteHelper}
+        toggleFavorite={toggleFavorite}
+        playlists={playlists}
+        toggleTrackInPlaylist={toggleTrackInPlaylist}
+        createNewPlaylist={(name) => {
+          if (!name.trim()) return;
+          const newPl = { id: Date.now(), name: name.trim(), tracks: trackToAddToPlaylist ? [trackToAddToPlaylist] : [] };
+          const upd = [...playlists, newPl];
+          setPlaylists(upd);
+          localStorage.setItem(`user_playlists_${username}`, JSON.stringify(upd));
+        }}
+      />
 
-            <p style={{ fontSize: '13px', color: '#9ca3af', marginBottom: '16px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              Song: <strong>{trackToAddToPlaylist.title || trackToAddToPlaylist.name}</strong>
-            </p>
-
-            <input 
-              type="text" 
-              placeholder="🔍 Search playlists..." 
-              value={modalSearchTerm} 
-              onChange={(e) => setModalSearchTerm(e.target.value)}
-              style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.05)', color: '#fff', marginBottom: '16px', boxSizing: 'border-box' }}
-            />
-
-            <div style={{ maxHeight: '180px', overflowY: 'auto', marginBottom: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              
-              {/* ΜΟΝΙΜΗ MOCK-UP ΕΠΙΛΟΓΗ ΓΙΑ LIKED SONGS */}
-              <div 
-                onClick={() => addToLikedSongs(trackToAddToPlaylist)}
-                style={{ padding: '10px 12px', background: 'rgba(239, 68, 68, 0.15)', borderRadius: '8px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-              >
-                <span style={{ fontWeight: 500, color: '#fff' }}>❤️ Liked Songs</span>
-                <span style={{ fontSize: '12px', color: '#9ca3af' }}>{favoriteTracks.length} tracks</span>
-              </div>
-
-              {/* ΥΠΑΡΧΟΥΣΕΣ PLAYLISTS */}
-              {playlists
-                .filter(p => p.name.toLowerCase().includes(modalSearchTerm.toLowerCase()))
-                .map(pl => (
-                  <div 
-                    key={pl.id} 
-                    onClick={() => addTrackToPlaylist(pl.id, trackToAddToPlaylist)}
-                    style={{ padding: '10px 12px', background: 'rgba(255,255,255,0.05)', borderRadius: '8px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', transition: 'background 0.2s' }}
-                  >
-                    <span style={{ fontWeight: 500, color: '#fff' }}>📂 {pl.name}</span>
-                    <span style={{ fontSize: '12px', color: '#9ca3af' }}>{pl.tracks.length} tracks</span>
-                  </div>
-                ))
-              }
-            </div>
-
-            <hr style={{ border: '0', borderTop: '1px solid rgba(255,255,255,0.1)', margin: '16px 0' }} />
-
-            <form onSubmit={createPlaylistFromModal} style={{ display: 'flex', gap: '8px' }}>
-              <input 
-                type="text" 
-                placeholder="New playlist name..." 
-                value={modalNewPlaylistName} 
-                onChange={(e) => setModalNewPlaylistName(e.target.value)}
-                style={{ flex: 1, padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.05)', color: '#fff' }}
-              />
-              <button type="submit" style={{ padding: '10px 16px', background: 'var(--accent, #aa3bff)', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 600 }}>Create</button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* 3. RIGHT SIDEBAR */}
-      {currentTrack && !showLyrics && (
+      {/* RIGHT SIDEBAR */}
+      {currentTrack && !showLyrics && !isAdmin && (
         <aside className="right-sidebar glass">
-          <div className="right-sidebar-header">
-            <h3>Now Playing</h3>
+          <div className="right-sidebar-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3>{t.nowPlaying}</h3>
+            <button 
+              onClick={() => setShowQueue(!showQueue)} 
+              style={{ background: showQueue ? '#aa3bff' : 'rgba(255,255,255,0.1)', border: 'none', color: '#fff', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', fontSize: '11px' }}
+            >
+              {showQueue ? 'Close' : t.upNext}
+            </button>
           </div>
+          
           <div className="right-sidebar-content">
             <img src={currentTrack.cover || currentTrack.image} alt="large cover" className="large-cover" />
             <div className="right-track-details">
               <h3>{currentTrack.title || currentTrack.name}</h3>
               <p>{currentTrack.artist || currentTrack.artist_name}</p>
             </div>
-            <div className="right-sidebar-badge">
-              <span>High Quality Audio</span>
+
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-end', gap: '4px', height: '24px', margin: '15px 0' }}>
+              {[18, 12, 24, 16, 20, 14, 22].map((h, i) => (
+                <div 
+                  key={i} 
+                  style={{ 
+                    width: '4px', 
+                    height: isPlaying ? `${h}px` : '4px', 
+                    background: '#aa3bff', 
+                    borderRadius: '2px',
+                    transition: 'height 0.2s ease'
+                  }} 
+                />
+              ))}
             </div>
+
+            <div 
+              onClick={() => setShowLyrics(true)}
+              style={{ background: 'rgba(255,255,255,0.06)', padding: '14px', borderRadius: '10px', marginTop: '15px', cursor: 'pointer', border: '1px solid rgba(255,255,255,0.1)' }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                <span style={{ fontSize: '12px', fontWeight: 'bold' }}>{t.lyricsPreview}</span>
+                <span style={{ fontSize: '11px', color: '#10b981' }}>Full View ↗</span>
+              </div>
+              <p style={{ fontSize: '13px', fontStyle: 'italic', margin: 0, color: '#d1d5db', lineHeight: '1.4' }}>
+                "Walking down the neon streets, listening to the sync of the beats..."
+              </p>
+            </div>
+
+            {showQueue && (
+              <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px', borderRadius: '8px', marginTop: '10px', maxHeight: '140px', overflowY: 'auto' }}>
+                <p style={{ fontSize: '12px', color: '#9ca3af', margin: '0 0 8px 0', fontWeight: 600 }}>{t.queue} ({queue.length})</p>
+                {queue.length === 0 ? (
+                  <span style={{ fontSize: '12px', color: '#6b7280' }}>Empty queue.</span>
+                ) : (
+                  queue.map((trackItem, idx) => (
+                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', marginBottom: '6px' }}>
+                      <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '140px' }}>{trackItem.title || trackItem.name}</span>
+                      <button onClick={() => setQueue(queue.filter((_, i) => i !== idx))} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}>✕</button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </div>
         </aside>
       )}
 
-      {/* 4. PLAYER BAR */}
-      {currentTrack && (
-        <footer className="player-bar glass">
-          <img src={currentTrack.cover || currentTrack.image} alt="cover" />
-          <div className="player-info">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <strong>{currentTrack.title || currentTrack.name}</strong>
-              <button className="fav-btn-player" onClick={() => { setTrackToAddToPlaylist(currentTrack); setShowPlaylistModal(true); }} title="Αγαπημένο / Προσθήκη">
-                {isTrackFavorite(currentTrack) ? '❤️' : '🤍'}
-              </button>
-            </div>
-            <span>{currentTrack.artist || currentTrack.artist_name}</span>
-          </div>
-
-          <div className="player-controls">
-            <button className={`control-btn ${isShuffle ? 'active' : ''}`} onClick={() => setIsShuffle(!isShuffle)}>🔀</button>
-            <button className="control-btn" onClick={playPrevious}>⏮</button>
-            <button className="main-play-btn" onClick={togglePlayPause}>{isPlaying ? '⏸' : '▶'}</button>
-            <button className="control-btn" onClick={playNext}>⏭</button>
-            <button className={`control-btn ${isRepeat ? 'active' : ''}`} onClick={() => setIsRepeat(!isRepeat)}>🔁</button>
-          </div>
-
-          <div className="seekbar-container">
-            <span>{formatTime(currentTime)}</span>
-            <input type="range" min="0" max={duration || 0} value={currentTime} onChange={handleSeek} className="seekbar" />
-            <span>{formatTime(duration)}</span>
-          </div>
-
-          <div className="volume-control">
-            <button className={`control-btn lyrics-trigger-footer-btn ${showLyrics ? 'active' : ''}`} onClick={() => setShowLyrics(!showLyrics)} title="Lyrics">
-              🎤
-            </button>
-            <button className="control-btn" onClick={toggleMute}>
-              {isMuted || volume === 0 ? '🔇' : '🔊'}
-            </button>
-            <input type="range" min="0" max="1" step="0.01" value={isMuted ? 0 : volume} onChange={handleVolumeChange} className="volume-slider" />
-          </div>
-
-          <audio
-            ref={audioPlayerRef}
-            src={currentTrack.playingUrl}
-            autoPlay
-            onTimeUpdate={handleTimeUpdate}
-            onLoadedMetadata={handleLoadedMetadata}
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => isRepeat ? audioPlayerRef.current?.play() : playNext()}
-          />
-        </footer>
-      )}
-
+      <PlayerBar
+        currentTrack={currentTrack}
+        isAdmin={isAdmin}
+        isTrackFavorite={isTrackFavoriteHelper}
+        setTrackToAddToPlaylist={setTrackToAddToPlaylist}
+        setShowPlaylistModal={setShowPlaylistModal}
+        isShuffle={isShuffle}
+        setIsShuffle={setIsShuffle}
+        playPrevious={playPrevious}
+        togglePlayPause={() => {
+          if (audioPlayerRef.current) {
+            if (isPlaying) audioPlayerRef.current.pause();
+            else audioPlayerRef.current.play();
+            setIsPlaying(!isPlaying);
+          }
+        }}
+        isPlaying={isPlaying}
+        playNext={playNext}
+        isRepeat={isRepeat}
+        setIsRepeat={setIsRepeat}
+        formatTime={(time) => `${Math.floor(time / 60)}:${Math.floor(time % 60) < 10 ? '0' : ''}${Math.floor(time % 60)}`}
+        currentTime={currentTime}
+        duration={duration}
+        handleSeek={(e) => {
+          const val = Number(e.target.value);
+          if (audioPlayerRef.current) audioPlayerRef.current.currentTime = val;
+          setCurrentTime(val);
+        }}
+        sleepTimerMinutes={sleepTimerMinutes}
+        sleepTimerSecondsLeft={sleepTimerSecondsLeft}
+        cancelTimer={() => { setSleepTimerMinutes(null); setSleepTimerSecondsLeft(null); }}
+        setTimer={(m) => { setSleepTimerMinutes(m); setSleepTimerSecondsLeft(m * 60); }}
+        showLyrics={showLyrics}
+        setShowLyrics={setShowLyrics}
+        toggleMute={() => {
+          if (audioPlayerRef.current) {
+            audioPlayerRef.current.muted = !isMuted;
+            setIsMuted(!isMuted);
+          }
+        }}
+        isMuted={isMuted}
+        volume={volume}
+        handleVolumeChange={(e) => {
+          const v = parseFloat(e.target.value);
+          setVolume(v);
+          if (audioPlayerRef.current) audioPlayerRef.current.volume = v;
+        }}
+        audioPlayerRef={audioPlayerRef as any}
+        handleTimeUpdate={() => audioPlayerRef.current && setCurrentTime(audioPlayerRef.current.currentTime)}
+        handleLoadedMetadata={() => audioPlayerRef.current && setDuration(audioPlayerRef.current.duration)}
+        setIsPlaying={setIsPlaying}
+      />
     </div>
   );
 }

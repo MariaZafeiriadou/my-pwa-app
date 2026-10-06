@@ -32,7 +32,7 @@ export default defineConfig({
         ]
       },
       devOptions: {
-        enabled: true // Αυτό είναι ΚΡΙΣΙΜΟ για να βλέπεις το PWA ενώ προγραμματίζεις (npm run dev)
+        enabled: true 
       }
     })
   ],
