@@ -1,39 +1,32 @@
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import { VitePWA } from 'vite-plugin-pwa'
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   plugins: [
     react(),
-    VitePWA({ 
+    VitePWA({
       registerType: 'autoUpdate',
-      injectRegister: 'inline', // Αυτό βοηθάει στην άμεση ενεργοποίηση
-      manifest: {
-        name: 'TrackSync Enterprise',
-        short_name: 'TrackSync',
-        description: 'Enterprise Grade Offline Music Player',
-        theme_color: '#0f1120',
-        background_color: '#0f1120',
-        display: 'standalone',
-        start_url: '/',
-        icons: [
-          {
-            src: 'pwa-192x192.png',
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'any maskable'
-          },
-          {
-            src: 'pwa-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any maskable'
-          }
-        ]
-      },
       devOptions: {
-        enabled: true 
-      }
-    })
+        enabled: true,
+      },
+      manifest: {
+        name: 'Beatsync Music PWA',
+        short_name: 'Beatsync',
+        start_url: '/',
+        display: 'standalone',
+        background_color: '#121212',
+        theme_color: '#121212',
+      },
+    }),
   ],
-})
+  server: {
+    proxy: {
+      '/itunes-api': {
+        target: 'https://itunes.apple.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/itunes-api/, ''),
+      },
+    },
+  },
+});

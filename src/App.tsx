@@ -108,8 +108,11 @@ function App() {
   const [showQueue, setShowQueue] = useState(false);
   const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null);
   const [sleepTimerSecondsLeft, setSleepTimerSecondsLeft] = useState<number | null>(null);
+
+  // LYRICS STATE & LRCLIB INTEGRATION
   const [showLyrics, setShowLyrics] = useState(false);
-  const [translateLyrics, setTranslateLyrics] = useState(false);
+  const [fetchedLyrics, setFetchedLyrics] = useState<string>('');
+  const [lyricsLoading, setLyricsLoading] = useState<boolean>(false);
 
   // PWA & REFS
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
@@ -170,10 +173,65 @@ function App() {
       }
     }
 
-    fetch('https://api.jamendo.com/v3.0/tracks/?client_id=b2e656fd&format=json&limit=6&order=popularity_total')
-      .then((r) => r.json())
-      .then((d) => d.results && setPopularTracks(d.results))
-      .catch(console.error);
+    // Φόρτωση αρχικής σελίδας (Jamendo + iTunes via Vite Proxy)
+    Promise.allSettled([
+      fetch('https://api.jamendo.com/v3.0/tracks/?client_id=b2e656fd&format=json&limit=6&order=popularity_total').then((r) => r.json()),
+      fetch('/itunes-api/search?term=pop+hits&media=music&entity=song&limit=6').then((r) => r.json())
+    ]).then(([jamendoRes, itunesRes]) => {
+      const jamendoTracks: Track[] =
+        jamendoRes.status === 'fulfilled' && jamendoRes.value.results
+          ? jamendoRes.value.results.map((t: any) => ({
+              id: t.id,
+              name: t.name,
+              title: t.name,
+              artist: t.artist_name,
+              artist_name: t.artist_name,
+              image: t.image,
+              cover: t.image,
+              audio: t.audio,
+              audio_url: t.audio,
+              lyrics: 'Jamendo track'
+            }))
+          : [];
+
+      const itunesTracks: Track[] =
+        itunesRes.status === 'fulfilled' && itunesRes.value.results
+          ? itunesRes.value.results
+              .filter((item: any) => item.previewUrl)
+              .map((item: any) => ({
+                id: `itunes-${item.trackId}`,
+                name: item.trackName,
+                title: item.trackName,
+                artist: item.artistName,
+                artist_name: item.artistName,
+                image: item.artworkUrl100 ? item.artworkUrl100.replace('100x100bb', '600x600bb') : '/pwa-192x192.png',
+                cover: item.artworkUrl100 ? item.artworkUrl100.replace('100x100bb', '600x600bb') : '/pwa-192x192.png',
+                audio: item.previewUrl,
+                audio_url: item.previewUrl,
+                lyrics: `Album: ${item.collectionName || 'Single'}`
+              }))
+          : [];
+
+      const combined = [...jamendoTracks, ...itunesTracks];
+      if (combined.length > 0) {
+        setPopularTracks(combined);
+      } else {
+        setPopularTracks([
+          {
+            id: 101,
+            name: 'RED LIGHT',
+            title: 'RED LIGHT',
+            artist: 'Egor Budennyy',
+            artist_name: 'Egor Budennyy',
+            image: '/pwa-192x192.png',
+            cover: '/pwa-192x192.png',
+            audio: 'https://prod-1.storage.jamendo.com/?trackid=1885250&format=mp31&from=app-dev',
+            audio_url: 'https://prod-1.storage.jamendo.com/?trackid=1885250&format=mp31&from=app-dev',
+            lyrics: 'Instrumental beat'
+          }
+        ]);
+      }
+    }).catch(console.error);
 
     return () => {
       window.removeEventListener('online', onOnline);
@@ -212,7 +270,65 @@ function App() {
     }
   }, [currentTrack]);
 
-  // HANDLERS
+  // Ασφαλής εναλλαγή και αναπαραγωγή κομματιού χωρίς κολλήματα
+  useEffect(() => {
+    const audio = audioPlayerRef.current;
+    if (!audio || !currentTrack?.playingUrl) return;
+
+    audio.src = currentTrack.playingUrl;
+    audio.load();
+
+    if (isPlaying) {
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch((err) => {
+          if (err.name !== 'AbortError') {
+            console.warn('Playback error:', err);
+          }
+        });
+      }
+    }
+  }, [currentTrack?.playingUrl]);
+
+  // LRCLIB API: Αυτόματη ανάκτηση πραγματικών στίχων
+  useEffect(() => {
+    if (!showLyrics || !currentTrack) return;
+
+    const trackName = currentTrack.title || currentTrack.name || '';
+    const artistName = currentTrack.artist || currentTrack.artist_name || '';
+
+    if (!trackName) return;
+
+    setLyricsLoading(true);
+    setFetchedLyrics('');
+
+    const cleanTrack = trackName.replace(/\(.*?\)|\[.*?\]|- Single/gi, '').trim();
+    const cleanArtist = artistName.split(',')[0].split('&')[0].trim();
+
+    fetch(`https://lrclib.net/api/get?artist_name=${encodeURIComponent(cleanArtist)}&track_name=${encodeURIComponent(cleanTrack)}`)
+      .then((r) => {
+        if (!r.ok) throw new Error('Not found');
+        return r.json();
+      })
+      .then((data) => {
+        if (data.plainLyrics) {
+          setFetchedLyrics(data.plainLyrics);
+        } else if (data.syncedLyrics) {
+          const plain = data.syncedLyrics.replace(/\[\d+:\d+\.\d+\]\s?/g, '');
+          setFetchedLyrics(plain);
+        } else {
+          setFetchedLyrics(currentTrack.lyrics || 'Δεν βρέθηκαν στίχοι για αυτό το κομμάτι.');
+        }
+      })
+      .catch(() => {
+        setFetchedLyrics(currentTrack.lyrics || 'Δεν βρέθηκαν στίχοι για αυτό το κομμάτι.');
+      })
+      .finally(() => {
+        setLyricsLoading(false);
+      });
+  }, [showLyrics, currentTrack]);
+
+  // AUTH HANDLERS
   const logAttempt = (user: string, status: 'Success' | 'Failed') => {
     const updated: LoginAttempt[] = [{ user, status, time: new Date().toLocaleString(lang === 'el' ? 'el-GR' : 'en-US') }, ...loginAttempts].slice(0, 10);
     setLoginAttempts(updated);
@@ -229,7 +345,6 @@ function App() {
       return;
     }
 
-    // 1. DEFAULT ADMIN
     if (normalizedUser === 'admin' && formPassword === '1234') {
       logAttempt('admin', 'Success');
       localStorage.setItem('user_session', 'admin');
@@ -243,7 +358,6 @@ function App() {
       return;
     }
 
-    // 2. DEMO USER
     if (normalizedUser === 'demo' && formPassword === '1234') {
       logAttempt('demo', 'Success');
       localStorage.setItem('user_session', 'demo');
@@ -259,7 +373,6 @@ function App() {
 
     const users = JSON.parse(localStorage.getItem('mock_users') || '[]');
 
-    // 3. REGISTER MODE
     if (authMode === 'register') {
       const userExists = users.some((u: any) => u.username.toLowerCase() === normalizedUser);
       if (userExists || normalizedUser === 'admin' || normalizedUser === 'demo') {
@@ -292,7 +405,6 @@ function App() {
       return;
     }
 
-    // 4. ΕΛΕΓΧΟΣ ΓΙΑ ΜΑΡΙΑ
     let validUser = users.find(
       (u: any) => u.username.toLowerCase() === normalizedUser && u.password === formPassword
     );
@@ -311,7 +423,6 @@ function App() {
       validUser = mariaInitialUser;
     }
 
-    // 5. REGULAR USERS LOGIN
     if (validUser) {
       if (validUser.isBlocked) {
         logAttempt(cleanUser, 'Failed');
@@ -356,7 +467,9 @@ function App() {
   };
 
   const playTrack = (track: Track, newQueue?: Track[]) => {
-    if (currentTrack?.playingUrl) URL.revokeObjectURL(currentTrack.playingUrl);
+    if (currentTrack?.playingUrl && currentTrack.playingUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(currentTrack.playingUrl);
+    }
     const url = track.audioBlob ? URL.createObjectURL(track.audioBlob) : (track.audio || track.audio_url);
     setCurrentTrack({ ...track, playingUrl: url });
     setIsPlaying(true);
@@ -365,10 +478,6 @@ function App() {
       const history = [track, ...recentlyPlayed.filter((t) => (t.id || t.name) !== (track.id || track.name))].slice(0, 6);
       setRecentlyPlayed(history);
       localStorage.setItem(`track_history_${username}`, JSON.stringify(history));
-    }
-    if (audioPlayerRef.current) {
-      audioPlayerRef.current.load();
-      audioPlayerRef.current.play();
     }
   };
 
@@ -542,11 +651,48 @@ function App() {
           searchMusic={async (q) => {
             setLoading(true);
             try {
-              const r = await fetch(`https://api.jamendo.com/v3.0/tracks/?client_id=b2e656fd&format=json&limit=12&search=${encodeURIComponent(q)}`);
-              const d = await r.json();
-              if (d.results) setSearchResults(d.results);
+              const [jamendoRes, itunesRes] = await Promise.allSettled([
+                fetch(`https://api.jamendo.com/v3.0/tracks/?client_id=b2e656fd&format=json&limit=10&search=${encodeURIComponent(q)}`).then((r) => r.json()),
+                fetch(`/itunes-api/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=10`).then((r) => r.json())
+              ]);
+
+              const jamendoTracks: Track[] =
+                jamendoRes.status === 'fulfilled' && jamendoRes.value.results
+                  ? jamendoRes.value.results.map((t: any) => ({
+                      id: t.id,
+                      name: t.name,
+                      title: t.name,
+                      artist: t.artist_name,
+                      artist_name: t.artist_name,
+                      image: t.image,
+                      cover: t.image,
+                      audio: t.audio,
+                      audio_url: t.audio,
+                      lyrics: 'Jamendo track'
+                    }))
+                  : [];
+
+              const itunesTracks: Track[] =
+                itunesRes.status === 'fulfilled' && itunesRes.value.results
+                  ? itunesRes.value.results
+                      .filter((item: any) => item.previewUrl)
+                      .map((item: any) => ({
+                        id: `itunes-${item.trackId}`,
+                        name: item.trackName,
+                        title: item.trackName,
+                        artist: item.artistName,
+                        artist_name: item.artistName,
+                        image: item.artworkUrl100 ? item.artworkUrl100.replace('100x100bb', '600x600bb') : '/pwa-192x192.png',
+                        cover: item.artworkUrl100 ? item.artworkUrl100.replace('100x100bb', '600x600bb') : '/pwa-192x192.png',
+                        audio: item.previewUrl,
+                        audio_url: item.previewUrl,
+                        lyrics: `Album: ${item.collectionName || 'Single'}`
+                      }))
+                  : [];
+
+              setSearchResults([...jamendoTracks, ...itunesTracks]);
             } catch (err) {
-              console.error(err);
+              console.error('Search error:', err);
             } finally {
               setLoading(false);
             }
@@ -601,16 +747,23 @@ function App() {
               />
             ) : showLyrics && currentTrack ? (
               <div className="spotify-lyrics-container">
-                <div className="lyrics-control-top-bar">
-                  <button className="lyrics-lang-toggle-btn" onClick={() => setTranslateLyrics(!translateLyrics)}>
-                    🌐 {translateLyrics ? 'Show Original' : 'Translate to English'}
+                <div className="lyrics-control-top-bar" style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button className="lyrics-close-panel-btn" onClick={() => setShowLyrics(false)}>
+                    ✕ {t.closeLyricsBtn}
                   </button>
-                  <button className="lyrics-close-panel-btn" onClick={() => setShowLyrics(false)}>✕ {t.closeLyricsBtn}</button>
                 </div>
                 <div className="lyrics-scrolling-body">
                   <h2 className="lyrics-track-title-heading">{currentTrack.title || currentTrack.name}</h2>
                   <p className="lyrics-track-artist-subheading">{currentTrack.artist || currentTrack.artist_name}</p>
-                  <pre className="lyrics-text-pre-block">{currentTrack.lyrics || 'No lyrics available'}</pre>
+                  {lyricsLoading ? (
+                    <p style={{ color: '#aa3bff', fontSize: '15px', fontStyle: 'italic', marginTop: '20px' }}>
+                      ⏳ Φόρτωση πραγματικών στίχων...
+                    </p>
+                  ) : (
+                    <pre className="lyrics-text-pre-block">
+                      {fetchedLyrics || currentTrack.lyrics || 'Δεν βρέθηκαν στίχοι για αυτό το κομμάτι.'}
+                    </pre>
+                  )}
                 </div>
               </div>
             ) : (
