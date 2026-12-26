@@ -1,7 +1,7 @@
 import React from 'react';
 import type { ActiveTab, Playlist } from '../../types';
 import type { TranslationKeys } from '../../constants/translations';
-
+import rythmixLogo from '../../assets/Rythmix.gif';
 interface SidebarProps {
   t: TranslationKeys;
   activeTab: ActiveTab;
@@ -42,9 +42,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <aside className="sidebar glass" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', width: '250px' }}>
       <div>
         <div className="brand-sidebar" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <img src="/pwa-192x192.png" alt="logo" />
-          <h2>Beatsync</h2>
-        </div>
+        <img 
+          src={rythmixLogo} 
+          alt="Rythmix logo" 
+          style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover' }} 
+        />
+        <h2>Rythmix</h2>
+      </div>
 
         <nav className="side-nav">
           {isAdmin ? (
